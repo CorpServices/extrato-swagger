@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bank statement batch upload guide</title>
+<style>
+:root { --tx:#1d1d1f; --mut:#5c5f66; --bd:#e3e5e8; --bg:#f6f7f9; --ac:#0b5cad; }
+* { box-sizing: border-box; }
+body { font-family: "Segoe UI", system-ui, -apple-system, sans-serif; color: var(--tx); margin: 0; line-height: 1.6; background: #fff; }
+main { max-width: 920px; margin: 0 auto; padding: 40px 24px 80px; }
+h1 { font-size: 28px; margin: 0 0 8px; }
+h2 { font-size: 21px; margin: 44px 0 12px; padding-top: 12px; border-top: 1px solid var(--bd); }
+h3 { font-size: 17px; margin: 30px 0 8px; }
+h4 { font-size: 15px; margin: 24px 0 6px; }
+a { color: var(--ac); }
+table { width: 100%; border-collapse: collapse; margin: 12px 0 18px; font-size: 14px; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--bd); vertical-align: top; }
+th { background: var(--bg); font-weight: 600; }
+code { font-family: Consolas, "Cascadia Mono", monospace; background: var(--bg); border: 1px solid var(--bd); border-radius: 4px; padding: 1px 5px; font-size: 13px; }
+pre { position: relative; background: #0f1720; color: #e6edf3; border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 13px; line-height: 1.5; }
+pre code { background: none; border: 0; padding: 0; color: inherit; font-size: inherit; }
+pre button.copiar { position: absolute; top: 8px; right: 8px; font: 12px "Segoe UI", sans-serif; background: #2b3540; color: #e6edf3; border: 1px solid #3d4955; border-radius: 4px; padding: 3px 8px; cursor: pointer; }
+pre button.copiar:hover { background: #3d4955; }
+blockquote { margin: 16px 0; padding: 10px 16px; background: #fff6e5; border-left: 4px solid #e0a43a; border-radius: 4px; }
+blockquote p { margin: 4px 0; }
+.idioma { float: right; font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Bank statement batch upload guide</h1>
+<blockquote>
+<p>🇧🇷 Versão em português: <a href="./guia_envio.pt-BR.html"><code>guia_envio.pt-BR.html</code></a> · API specification (Swagger): <a href="../swagger/swagger.en.html"><code>swagger.en.html</code></a></p>
+</blockquote>
+<h2>1. Overview</h2>
+<p>Sending a batch takes <strong>2 steps</strong>:</p>
+<ol>
+<li><strong>Request an upload URL:</strong> <code>POST /lotes</code>, authenticated with the <strong>API key</strong>. The response returns the <code>batchId</code> and the <code>uploadUrl</code>.</li>
+<li><strong>Upload the batch JSON file</strong> to the <code>uploadUrl</code>. This request goes straight to Azure Blob Storage and <strong>does not use the API key</strong>: the authorization is embedded in the URL itself.</li>
+</ol>
+<p><strong>API language:</strong> all input and output fields, and error messages, are in <strong>English</strong>.</p>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Endpoint — <strong>production</strong></td>
+<td><code>https://apim-extrato-carga.azure-api.net/carga/lotes</code></td>
+</tr>
+<tr>
+<td>Endpoint — <strong>development (tests)</strong></td>
+<td><code>https://apim-extrato-carga.azure-api.net/carga-dev/lotes</code></td>
+</tr>
+<tr>
+<td>Authentication</td>
+<td>Header <code>Ocp-Apim-Subscription-Key: &lt;API key&gt;</code>. <strong>Each key works only in its own environment</strong> (a development key returns <code>401</code> in production, and vice versa)</td>
+</tr>
+<tr>
+<td><code>uploadUrl</code> validity</td>
+<td>30 minutes, for a single file</td>
+</tr>
+</tbody>
+</table>
+<h2>2. Step 1: request the upload URL</h2>
+<pre><code>POST https://apim-extrato-carga.azure-api.net/carga/lotes          (production)
+POST https://apim-extrato-carga.azure-api.net/carga-dev/lotes      (development)
+Ocp-Apim-Subscription-Key: &lt;API key&gt;
+Content-Type: application/json
+
+{ &quot;generatedAt&quot;: &quot;2026-12-15T23:00:00.000Z&quot; }      (optional body)
+</code></pre>
+<p>Response <code>202 Accepted</code>:</p>
+<pre><code class="language-json">{
+  &quot;batchId&quot;: &quot;7f3c9a2e-5b1d-4c8e-9a0f-2d6e8b4c1a37&quot;,
+  &quot;blobPath&quot;: &quot;carga-raw-dev/2026/12/15/7f3c9a2e-5b1d-4c8e-9a0f-2d6e8b4c1a37.json&quot;,
+  &quot;uploadUrl&quot;: &quot;https://stextratocarga.blob.core.windows.net/carga-raw-dev/2026/12/15/7f3c...json?sv=...&amp;sig=...&quot;,
+  &quot;expiresAt&quot;: &quot;2026-12-15T23:30:00.000Z&quot;
+}
+</code></pre>
+<p><strong>Keep the <code>batchId</code>:</strong> it identifies the batch in any support request.</p>
+<table>
+<thead>
+<tr>
+<th>HTTP</th>
+<th>When</th>
+<th>Body</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>202</td>
+<td>URL created</td>
+<td>Above</td>
+</tr>
+<tr>
+<td>400</td>
+<td>A body was sent, but it is not valid JSON</td>
+<td><code>{ "error": "The request body, when sent, must be valid JSON.", "correlationId": "..." }</code></td>
+</tr>
+<tr>
+<td>401</td>
+<td>Missing or invalid API key</td>
+<td><code>{ "statusCode": 401, "message": "Access denied due to missing subscription key. ..." }</code></td>
+</tr>
+<tr>
+<td>429</td>
+<td>Rate limit exceeded (about 10 requests per minute)</td>
+<td><code>{ "statusCode": 429, "message": "Rate limit is exceeded. Try again in 54 seconds." }</code>. Wait the time given</td>
+</tr>
+<tr>
+<td>500</td>
+<td>Internal error</td>
+<td><code>{ "error": "Failed to generate the upload URL.", "correlationId": "..." }</code>. Send the <code>correlationId</code> to support</td>
+</tr>
+</tbody>
+</table>
+<h2>3. Step 2: upload the file — choose an option</h2>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Recommended for</th>
+<th>Large files</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>A. Azure Storage SDK</strong> <em>(recommended)</em></td>
+<td>Code integrations (Python, Node.js, .NET, Java…)</td>
+<td>✅ The SDK splits the file into blocks, uploads them in parallel, retries failures and commits at the end</td>
+</tr>
+<tr>
+<td><strong>B. Azure CLI</strong></td>
+<td>Scripts or schedulers, no programming</td>
+<td>✅ Also splits into blocks automatically</td>
+</tr>
+<tr>
+<td><strong>C. Direct HTTP, no SDK</strong></td>
+<td>When neither an SDK nor the CLI can be used</td>
+<td>C1: single <code>PUT</code>, small files only. C2: block upload, for large files</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong>Tool usage support:</strong> this guide describes what our API expects. Questions about how to use the SDK, the Azure CLI or the Azure Storage REST API should be checked in the official Microsoft documentation linked in each option.</p>
+</blockquote>
+<h3>Option A — Azure Storage SDK (recommended)</h3>
+<ol>
+<li>Install the Azure Storage Blob SDK for your language.</li>
+<li>Create the blob client <strong>from the full <code>uploadUrl</code></strong>, with no other credential. The authorization is already in the URL, so no Azure login is needed.</li>
+<li>Upload the file with the SDK upload method, with <code>Content-Type: application/json</code> and <strong>without overwrite</strong>.</li>
+<li>Make sure the upload finished without errors <strong>before <code>expiresAt</code></strong>.</li>
+</ol>
+<p>Official documentation: <a href="https://learn.microsoft.com/azure/storage/blobs/storage-quickstart-blobs-python">Python</a> · <a href="https://learn.microsoft.com/azure/storage/blobs/storage-quickstart-blobs-nodejs">Node.js</a> · <a href="https://learn.microsoft.com/azure/storage/blobs/storage-quickstart-blobs-dotnet">.NET</a> · <a href="https://learn.microsoft.com/azure/storage/blobs/storage-quickstart-blobs-java">Java</a></p>
+<h3>Option B — Azure CLI</h3>
+<ol>
+<li>Install the <a href="https://aka.ms/installazurecli">Azure CLI</a>. No Azure login is needed.</li>
+<li>Request the URL with <code>POST /lotes</code> (step 1).</li>
+<li>Upload the file with the <code>az storage blob upload</code> command, passing the full <code>uploadUrl</code> in <code>--blob-url</code> and the file in <code>--file</code>, with <code>Content-Type</code> <code>application/json</code>.</li>
+<li>Make sure the command finished without errors <strong>before <code>expiresAt</code></strong>.</li>
+</ol>
+<p>Official documentation: <a href="https://learn.microsoft.com/cli/azure/storage/blob#az-storage-blob-upload"><code>az storage blob upload</code></a></p>
+<blockquote>
+<p><strong><code>azcopy</code> is not compatible</strong> with the <code>uploadUrl</code>. It gets <code>403 AuthorizationPermissionMismatch</code>, because the URL only allows creating the file and <code>azcopy</code> performs operations that need more permissions. Use the Azure CLI or one of the other options.</p>
+</blockquote>
+<h3>Option C — Direct HTTP, no SDK</h3>
+<h4>C1. Single <code>PUT</code> (small files)</h4>
+<p>Sends the whole file in a single request. It accepts up to 5,000 MiB, but if the connection drops midway you must start over. <strong>Use it only for small files.</strong> For large files, use C2.</p>
+<pre><code>PUT {uploadUrl}
+x-ms-blob-type: BlockBlob
+Content-Type: application/json
+
+&lt;file content&gt;
+→ 201 Created
+</code></pre>
+<p>Official documentation: <a href="https://learn.microsoft.com/rest/api/storageservices/put-blob">Put Blob</a></p>
+<h4>C2. Block upload (large files)</h4>
+<p>Same file and same <code>uploadUrl</code>, but sent in pieces and committed at the end:</p>
+<ol>
+<li>Split the file into pieces (e.g. 8 MB each).</li>
+<li>Send each piece with <strong>Put Block</strong>: <code>PUT {uploadUrl}&amp;comp=block&amp;blockid={id}</code> → <code>201</code>.</li>
+<li>After sending all of them, commit with <strong>Put Block List</strong>: <code>PUT {uploadUrl}&amp;comp=blocklist</code>, with an XML body listing the ids in order → <code>201</code>.</li>
+</ol>
+<p>Rules:</p>
+<ul>
+<li>The <code>blockid</code> is a <strong>Base64</strong> string, and <strong>all ids of the file must have the same length</strong>. In the URL, the id must be encoded (<code>+</code> → <code>%2B</code>, <code>/</code> → <code>%2F</code>, <code>=</code> → <code>%3D</code>).</li>
+<li>Blocks can be uploaded in parallel. If one fails, resend only that block.</li>
+<li><strong>The file only exists after the Put Block List.</strong> Before that, nothing is recorded.</li>
+<li>Up to 50,000 blocks per file, each up to 4,000 MiB.</li>
+<li><strong>All blocks and the Put Block List must be sent before <code>expiresAt</code>.</strong></li>
+</ul>
+<p>Put Block List body format (<code>Content-Type: application/xml</code>):</p>
+<pre><code class="language-xml">&lt;?xml version=&quot;1.0&quot; encoding=&quot;utf-8&quot;?&gt;
+&lt;BlockList&gt;
+  &lt;Latest&gt;{block 1 id}&lt;/Latest&gt;
+  &lt;Latest&gt;{block 2 id}&lt;/Latest&gt;
+&lt;/BlockList&gt;
+</code></pre>
+<p>Official documentation: <a href="https://learn.microsoft.com/rest/api/storageservices/put-block">Put Block</a> · <a href="https://learn.microsoft.com/rest/api/storageservices/put-block-list">Put Block List</a></p>
+<h2>4. Size and time limits</h2>
+<table>
+<thead>
+<tr>
+<th>Limit</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Size of a file uploaded in blocks</td>
+<td>Up to ~190 TiB (50,000 blocks × 4,000 MiB)</td>
+</tr>
+<tr>
+<td>Single <code>PUT</code> (C1)</td>
+<td>Up to 5,000 MiB</td>
+</tr>
+<tr>
+<td><strong>Time</strong></td>
+<td><strong>The whole upload (all blocks and the final commit) must finish before <code>expiresAt</code> (30 minutes).</strong> After that, requests get <code>403</code> and the file is not created</td>
+</tr>
+</tbody>
+</table>
+<p>The practical limit is time. The size that fits in 30 minutes depends on your upload bandwidth:</p>
+<table>
+<thead>
+<tr>
+<th>Upload bandwidth</th>
+<th>Maximum size in 30 min</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>10 Mbps</td>
+<td>~2.2 GB</td>
+</tr>
+<tr>
+<td>50 Mbps</td>
+<td>~11 GB</td>
+</tr>
+<tr>
+<td>100 Mbps</td>
+<td>~22 GB</td>
+</tr>
+</tbody>
+</table>
+<p>Reference measured in our environment: 1 GB uploaded in blocks in 49 seconds.</p>
+<p><strong>If the URL expires during the upload:</strong> request a new one with <code>POST /lotes</code> and restart the upload with the new URL. Blocks sent with the old URL are discarded automatically.</p>
+<h2>5. Upload errors</h2>
+<p>Storage replies with an XML in the format <code>&lt;Error&gt;&lt;Code&gt;...&lt;/Code&gt;&lt;Message&gt;...&lt;/Message&gt;&lt;/Error&gt;</code>.</p>
+<table>
+<thead>
+<tr>
+<th>HTTP / Code</th>
+<th>Cause</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>403 AuthenticationFailed</code></td>
+<td>Expired (more than 30 min) or modified URL</td>
+<td>Request a new URL and upload again</td>
+</tr>
+<tr>
+<td><code>403 UnauthorizedBlobOverwrite</code></td>
+<td>The file for this <code>batchId</code> was already uploaded</td>
+<td>Nothing, if the first upload ended with <code>201</code>. To send another file, request a new URL</td>
+</tr>
+<tr>
+<td><code>403 AuthorizationPermissionMismatch</code></td>
+<td>Operation not allowed by the URL (read, list, delete or using <code>azcopy</code>)</td>
+<td>Use one of the options in this guide</td>
+</tr>
+<tr>
+<td><code>5xx</code> or timeout</td>
+<td>Temporary failure</td>
+<td>Retry the same block or request, within the URL validity</td>
+</tr>
+</tbody>
+</table>
+<h2>6. File content (payload)</h2>
+<p>One JSON file per upload, in UTF-8, with the accounts and the transactions of each account:</p>
+<pre><code class="language-json">{
+  &quot;generatedAt&quot;: &quot;2026-12-15T23:00:00.000Z&quot;,
+  &quot;accounts&quot;: [
+    {
+      &quot;id&quot;: &quot;562b795d-1653-429f-be86-74ead9502813&quot;,
+      &quot;type&quot;: &quot;BANK&quot;,
+      &quot;subtype&quot;: &quot;CHECKING_ACCOUNT&quot;,
+      &quot;number&quot;: &quot;0001/12345-0&quot;,
+      &quot;owner&quot;: &quot;John Doe&quot;,
+      &quot;taxNumber&quot;: &quot;333.333.333-33&quot;,
+      &quot;currencyCode&quot;: &quot;BRL&quot;,
+      &quot;bankName&quot;: &quot;ITAU&quot;,
+      &quot;transactions&quot;: [
+        { &quot;id&quot;: &quot;transaction_id_1&quot;, &quot;amount&quot;: -50.00, &quot;type&quot;: &quot;DEBIT&quot;, &quot;description&quot;: &quot;Compra em supermercado&quot;, &quot;date&quot;: &quot;2023-10-01T12:00:00Z&quot; }
+      ]
+    }
+  ]
+}
+</code></pre>
+<p>The full specification is in the <a href="../swagger/swagger.en.html">Swagger</a>: required fields, accepted values, the 3 transaction types (general, payments/transfers and investments) and the <code>paymentData</code> object.</p>
+<p><strong>Content validation (planned).</strong> The upload <code>201</code> only means the file was received, not that the content is valid. Validation will happen asynchronously, after the upload, and will be <strong>all or nothing</strong>: if any required field is missing or invalid, the whole batch will be rejected and must be sent again as a new batch. The result will be available through the <code>GET /lotes/{batchId}</code> endpoint, which is not available yet (see the Swagger).</p>
+<h2>7. Best practices</h2>
+<ul>
+<li><strong>One <code>POST /lotes</code> per upload.</strong> Never reuse an <code>uploadUrl</code>; to resend a batch, request a new URL.</li>
+<li><strong>Keep the <code>batchId</code></strong> of each upload.</li>
+<li><strong>Do not send the API key in step 2.</strong> It only goes in <code>POST /lotes</code>.</li>
+<li><strong>Do not write the full <code>uploadUrl</code> to open logs.</strong> While valid, it grants access to create the file.</li>
+<li><strong>Large files: option A, B or C2.</strong> Avoid the single <code>PUT</code>.</li>
+</ul>
+</main>
+<script>
+document.querySelectorAll("pre").forEach(function (pre) {
+  var b = document.createElement("button");
+  b.className = "copiar"; b.textContent = "Copy";
+  b.onclick = function () {
+    navigator.clipboard.writeText(pre.querySelector("code").innerText);
+    b.textContent = "Copied!"; setTimeout(function () { b.textContent = "Copy"; }, 1500);
+  };
+  pre.appendChild(b);
+});
+</script>
+</body>
+</html>

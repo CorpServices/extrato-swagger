@@ -1,0 +1,697 @@
+openapi: 3.0.3
+info:
+  title: Bank statements — Batch upload
+  version: "1.0.0-dev"
+  description: |
+    Daily intake of bank statement batches (accounts and transactions).
+
+    ## Environments
+    | Environment | Base URL |
+    |---|---|
+    | Production | `https://apim-extrato-carga.azure-api.net/carga` |
+    | Development (tests) | `https://apim-extrato-carga.azure-api.net/carga-dev` |
+
+    **Each API key works only in its own environment** (a development key returns `401` in production,
+    and vice versa). Changing environment means changing only the base URL and the API key: the
+    `uploadUrl` always comes ready in the response.
+
+    ## How it works
+    Sending a batch takes **2 steps**:
+
+    1. **`POST /lotes`** on API Management, authenticating with the **API key** in the
+       `Ocp-Apim-Subscription-Key` header. The response returns a `batchId` and an **`uploadUrl`**.
+    2. **`PUT {uploadUrl}`** with the batch JSON file (`Batch` schema). This request goes straight to
+       Azure Blob Storage and **does not use the API key**: the authorization is embedded in the URL (SAS).
+
+    ## Transaction types
+    The same `Transaction` schema covers 3 types. `id`, `date`, `amount`, `type` and `description` are required in all of them.
+    - **General** (`BANK` / `CREDIT` accounts): only the required fields, with `type` = `CREDIT` or `DEBIT`.
+    - **Payments and transfers**: `type` = `CREDIT` or `DEBIT`, plus `paymentData` (payer, receiver, PIX, TED, boleto...).
+    - **Investments** (`INVESTMENT` accounts): `type` = `BUY` (positive `amount`, credit) or `SELL` (negative `amount`, debit), plus the asset `ticker`.
+
+    See the 3 examples in step 2.
+
+    ## uploadUrl rules
+    - Valid for **30 minutes** and for **a single file**.
+    - It only allows **creating** the file: it cannot read, list, delete or overwrite.
+    - To resend a batch, request a new URL (`POST /lotes`). Each upload has its own `batchId`.
+    - Large files must be uploaded in blocks. The Azure Storage SDKs and the Azure CLI do this
+      automatically from the `uploadUrl` (`azcopy` is not compatible).
+    - Step-by-step upload instructions (SDK, Azure CLI and HTTP without SDK, including block upload):
+      see the **upload guide** (`upload_guide.en.html`).
+
+    ## Size and time limits
+    - **Size:** files up to several GB are supported. Upload large files in blocks (the SDK and the Azure CLI do it
+      automatically). A single `PUT` without blocks is limited to 5,000 MiB.
+    - **Time:** the whole upload (all blocks and the final commit) must finish before `expiresAt`
+      (30 minutes). If the URL expires during the upload, request a new one and start over.
+
+    ## Content validation (planned)
+    A `201` on the upload only means **the file was received**. It does not mean the content is valid.
+
+    Content validation will happen **asynchronously, after the upload**, and will be **all or nothing**:
+    if any required field is missing or invalid in any account or transaction, the whole batch will be
+    rejected and must be sent again as a new batch. The result will be available through
+    `GET /lotes/{batchId}`.
+
+    ## Planned endpoints
+    Operations marked **(Planned)** are part of the API design but **are not available yet**. They are
+    documented with less detail, which will be completed when they become available.
+
+    Always keep the `batchId`: it identifies the batch in any support request.
+servers:
+  - url: https://apim-extrato-carga.azure-api.net/carga
+    description: Production
+  - url: https://apim-extrato-carga.azure-api.net/carga-dev
+    description: Development (tests)
+tags:
+  - name: Batches
+    description: Upload URL request and batch file upload
+
+paths:
+  /lotes:
+    post:
+      tags: [Batches]
+      operationId: createBatch
+      summary: "Step 1: request the upload URL for a batch"
+      security:
+        - apiKey: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateBatchRequest"
+      responses:
+        "202":
+          description: Upload URL created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateBatchResponse"
+        "400":
+          description: A body was sent, but it is not valid JSON.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                invalidJson:
+                  summary: Invalid JSON body
+                  value: { "error": "The request body, when sent, must be valid JSON.", "correlationId": "beedb38b-49ff-49f6-973a-7fb0c3f63f12" }
+        "401":
+          description: Missing or invalid API key (returned by API Management).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GatewayError"
+              examples:
+                missingKey:
+                  summary: API key not sent
+                  value: { "statusCode": 401, "message": "Access denied due to missing subscription key. Make sure to include subscription key when making requests to an API." }
+                invalidKey:
+                  summary: Invalid API key
+                  value: { "statusCode": 401, "message": "Access denied due to invalid subscription key. Make sure to provide a valid key for an active subscription." }
+        "429":
+          description: Rate limit exceeded (about 10 requests per minute per API key). Wait the time given in the message and try again.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GatewayError"
+              examples:
+                rateLimit:
+                  summary: Rate limit exceeded
+                  value: { "statusCode": 429, "message": "Rate limit is exceeded. Try again in 54 seconds." }
+        "500":
+          description: Internal error. Send the `correlationId` to support.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                internalError:
+                  summary: Failed to create the upload URL
+                  value: { "error": "Failed to generate the upload URL.", "correlationId": "7392e13a-3f8d-4673-b419-4ccfbcb6f1ea" }
+
+  /lotes/{batchId}:
+    get:
+      tags: [Batches]
+      operationId: getBatchStatus
+      summary: "(Planned) Check the status and the validation result of a batch"
+      description: |
+        **Not available yet.**
+
+        Returns the processing status of a batch and, when it is invalid, the list of validation errors.
+      x-status: planned
+      security:
+        - apiKey: []
+      parameters:
+        - name: batchId
+          in: path
+          required: true
+          description: The `batchId` returned by `POST /lotes`.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Batch status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BatchStatus"
+        "401":
+          description: Missing or invalid API key (returned by API Management).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GatewayError"
+        "404":
+          description: Batch not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /{uploadUrl}:
+    put:
+      tags: [Batches]
+      operationId: uploadBatchFile
+      summary: "Step 2: upload the batch JSON file to the uploadUrl"
+      description: |
+        **Note:** this step is not sent to the API Management server. The request goes to the
+        **full `uploadUrl`** returned in step 1, for example
+        `https://stextratocarga.blob.core.windows.net/carga-raw-dev/2026/12/16/<batchId>.json?sv=...&sig=...`.
+
+        Do not send the API key in this step. The authorization is in the URL itself.
+
+        This operation shows the **single `PUT`**, recommended only for small files. For large files,
+        upload in blocks: Azure Storage SDK, Azure CLI, or `Put Block` + `Put Block List` over HTTP.
+        All options are described step by step in the **upload guide** (`upload_guide.en.html`). For questions
+        about using the SDK, the Azure CLI or the Azure Storage REST API, see the official Microsoft documentation.
+      servers:
+        - url: https://stextratocarga.blob.core.windows.net
+          description: Azure Blob Storage (path and query string come from the uploadUrl)
+      security: []
+      parameters:
+        - name: uploadUrl
+          in: path
+          required: true
+          description: Path + query string of the `uploadUrl` received in step 1.
+          schema:
+            type: string
+          example: carga-raw-dev/2026/12/16/7f3c9a2e-5b1d-4c8e-9a0f-2d6e8b4c1a37.json?sv=...&sig=...
+        - name: x-ms-blob-type
+          in: header
+          required: true
+          schema:
+            type: string
+            enum: [BlockBlob]
+        - name: Content-Type
+          in: header
+          required: true
+          schema:
+            type: string
+            enum: [application/json]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Batch"
+            examples:
+              general:
+                $ref: "#/components/examples/GeneralTransactionsExample"
+              payments:
+                $ref: "#/components/examples/BatchExample"
+              investments:
+                $ref: "#/components/examples/InvestmentTransactionsExample"
+      responses:
+        "201":
+          description: File received. This does not mean the content is valid (see "Content validation").
+        "403":
+          description: |
+            Rejected by Storage (XML body). Possible reasons: expired URL (more than 30 min),
+            attempt to overwrite a file already sent, or modified URL.
+          content:
+            application/xml:
+              schema:
+                $ref: "#/components/schemas/StorageError"
+              examples:
+                expiredUrl:
+                  summary: Expired or modified URL
+                  value: "<?xml version=\"1.0\" encoding=\"utf-8\"?><Error><Code>AuthenticationFailed</Code><Message>Server failed to authenticate the request. Make sure the value of Authorization header is formed correctly including the signature.</Message></Error>"
+                overwrite:
+                  summary: File already sent (overwrite not allowed)
+                  value: "<?xml version=\"1.0\" encoding=\"utf-8\"?><Error><Code>UnauthorizedBlobOverwrite</Code><Message>This request is not authorized to perform blob overwrites.</Message></Error>"
+
+components:
+  securitySchemes:
+    apiKey:
+      type: apiKey
+      in: header
+      name: Ocp-Apim-Subscription-Key
+      description: API key provided by CorpServices (API Management subscription).
+
+  schemas:
+    CreateBatchRequest:
+      type: object
+      description: Optional body, informational only.
+      properties:
+        generatedAt:
+          type: string
+          format: date-time
+          example: "2026-12-15T23:00:00.000Z"
+
+    CreateBatchResponse:
+      type: object
+      required: [batchId, blobPath, uploadUrl, expiresAt]
+      properties:
+        batchId:
+          type: string
+          format: uuid
+          description: Batch identifier. Keep it for support requests.
+          example: 7f3c9a2e-5b1d-4c8e-9a0f-2d6e8b4c1a37
+        blobPath:
+          type: string
+          description: Where the file will be stored. The date is the **receipt** date (Brasília time).
+          example: carga-raw-dev/2026/12/15/7f3c9a2e-5b1d-4c8e-9a0f-2d6e8b4c1a37.json
+        uploadUrl:
+          type: string
+          format: uri
+          description: Temporary URL (SAS) for the file `PUT`. Valid until `expiresAt`.
+          example: https://stextratocarga.blob.core.windows.net/carga-raw-dev/2026/12/15/7f3c9a2e-5b1d-4c8e-9a0f-2d6e8b4c1a37.json?sv=...&sig=...
+        expiresAt:
+          type: string
+          format: date-time
+          description: When the `uploadUrl` expires (UTC).
+          example: "2026-12-15T23:30:00.000Z"
+
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+          description: Error message.
+          example: The request body, when sent, must be valid JSON.
+        correlationId:
+          type: string
+          description: Request identifier, for support.
+          example: beedb38b-49ff-49f6-973a-7fb0c3f63f12
+
+    GatewayError:
+      type: object
+      description: Error returned by API Management (401, 429), before reaching the service.
+      properties:
+        statusCode:
+          type: integer
+          description: HTTP status code.
+          example: 401
+        message:
+          type: string
+          description: Error message.
+          example: Access denied due to invalid subscription key. Make sure to provide a valid key for an active subscription.
+
+    StorageError:
+      type: object
+      description: Error returned by Azure Blob Storage on the upload (XML).
+      xml:
+        name: Error
+      properties:
+        Code:
+          type: string
+          description: Error code (e.g. `AuthenticationFailed`, `UnauthorizedBlobOverwrite`).
+          example: UnauthorizedBlobOverwrite
+        Message:
+          type: string
+          description: Error message.
+          example: This request is not authorized to perform blob overwrites.
+
+    BatchStatus:
+      type: object
+      description: (Planned) Processing status of a batch. Fields may be completed when the endpoint becomes available.
+      properties:
+        batchId:
+          type: string
+          format: uuid
+          description: Batch identifier.
+        status:
+          type: string
+          description: |
+            Processing status.
+            - `awaiting_upload`: upload URL issued, file not received yet.
+            - `received`: file received, waiting for validation.
+            - `validating`: content being validated.
+            - `invalid`: content rejected; see `errors` and send a new batch.
+            - `processed`: content valid and saved.
+            - `expired`: upload URL expired without a file.
+          enum: [awaiting_upload, received, validating, invalid, processed, expired]
+        errors:
+          type: array
+          description: Validation errors, when `status` = `invalid`.
+          items:
+            $ref: "#/components/schemas/BatchValidationError"
+
+    BatchValidationError:
+      type: object
+      description: (Planned) A validation error found in the batch.
+      properties:
+        path:
+          type: string
+          description: Location of the error in the file.
+          example: accounts[0].transactions[3].type
+        message:
+          type: string
+          description: Error description.
+          example: "'type' is a required property"
+
+    Batch:
+      type: object
+      description: Daily batch file. One file per upload, with several accounts.
+      required: [generatedAt, accounts]
+      properties:
+        generatedAt:
+          type: string
+          format: date-time
+          description: When the sender generated the file.
+          example: "2026-12-15T23:00:00.000Z"
+        accounts:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/Account"
+
+    Account:
+      type: object
+      description: Account and its transactions. Each transaction belongs to the account it is nested in, so the transaction has no account field.
+      required: [id, type, number, owner, taxNumber, currencyCode, bankName, transactions]
+      properties:
+        id:
+          type: string
+          description: Unique account identifier at the sender.
+          example: 562b795d-1653-429f-be86-74ead9502813
+        type:
+          type: string
+          description: |
+            Top-level account category.
+            - `BANK`: deposit accounts (checking, savings).
+            - `CREDIT`: credit-card accounts.
+            - `INVESTMENT`: investment accounts.
+          enum: [BANK, CREDIT, INVESTMENT]
+        subtype:
+          type: string
+          description: |
+            Account subtype within its `type`.
+            - `CHECKING_ACCOUNT`: checking account (`type` = `BANK`).
+            - `SAVINGS_ACCOUNT`: savings account (`type` = `BANK`).
+            - `CREDIT_CARD`: credit card account (`type` = `CREDIT`).
+
+            Required when `type` is `BANK` or `CREDIT`.
+          enum: [CHECKING_ACCOUNT, SAVINGS_ACCOUNT, CREDIT_CARD]
+        number:
+          type: string
+          description: Account number in the `branch/account-digit` format.
+          example: 0001/12345-0
+        name:
+          type: string
+          description: Account name.
+          example: Conta Corrente
+        marketingName:
+          type: string
+          description: Commercial product name.
+          example: GOLD Conta Corrente
+        owner:
+          type: string
+          description: Account holder name.
+          example: John Doe
+        taxNumber:
+          type: string
+          description: Account holder CPF or CNPJ, with or without formatting.
+          example: 333.333.333-33
+        currencyCode:
+          type: string
+          description: Account currency (ISO 4217).
+          example: BRL
+        bankName:
+          type: string
+          description: Financial institution name. **Required.**
+          example: ITAU
+        transactions:
+          type: array
+          description: Account transactions. May be empty if there was no activity.
+          items:
+            $ref: "#/components/schemas/Transaction"
+
+    Transaction:
+      type: object
+      description: |
+        Account transaction. The same schema covers 3 transaction types: general, payments/transfers and investments (see the introduction).
+      required: [id, date, amount, type, description]
+      properties:
+        id:
+          type: string
+          description: Primary identifier of the transaction. It cannot repeat within the batch. If the same transaction is sent again in a later batch, the most recently received version replaces the previous one.
+          example: a8534c85-53ce-4f21-94d7-50e9d2ee4957
+        date:
+          type: string
+          format: date-time
+          description: Transaction date. Defines the statement month (reference period), in Brasília time.
+          example: "2020-10-15T00:00:00.000Z"
+        description:
+          type: string
+          description: Transaction description.
+          example: "* PROV * COMPRA TESOURO DIRETO CLIENTES"
+        currencyCode:
+          type: string
+          description: Transaction currency (ISO 4217).
+          example: BRL
+        amount:
+          type: number
+          format: double
+          description: Transaction amount.
+          example: -212.45
+        type:
+          type: string
+          description: |
+            Type/direction of the movement. **Required for all transaction types.**
+            - `CREDIT`: money entered the account (deposits, incoming transfers, refunds).
+            - `DEBIT`: money left the account (payments, withdrawals, outgoing transfers, credit-card purchases).
+            - `BUY`: investment purchase (`INVESTMENT` accounts). Positive `amount`; recorded as a credit in the statement.
+            - `SELL`: investment sale (`INVESTMENT` accounts). Negative `amount`; recorded as a debit in the statement.
+
+            Use `CREDIT` / `DEBIT` for general transactions and payments/transfers, and `BUY` / `SELL` for investments.
+          enum: [CREDIT, DEBIT, BUY, SELL]
+        balance:
+          type: number
+          format: double
+          nullable: true
+          description: Account balance immediately after the transaction was posted. May be `null` when the institution does not return a running balance.
+          example: 4439.4
+        status:
+          type: string
+          description: |
+            Settlement status of the movement.
+            - `POSTED`: the transaction is confirmed/settled at the institution.
+            - `PENDING`: the transaction is not settled yet. On credit cards, a purchase not yet included in a closed bill. On checking accounts, a transaction the institution is still processing or a scheduled payment.
+          enum: [POSTED, PENDING]
+        providerCode:
+          type: string
+          nullable: true
+          description: Institution-provided identifier or code for the transaction (e.g. NSU, transaction number on the bank statement). Format varies per institution.
+        ticker:
+          type: string
+          description: Trading code (ticker) of the traded asset, e.g. `PETR4`, `ITUB4`, `BOVA11`. Only for investment transactions (`BUY` / `SELL`).
+          example: PETR4
+        paymentData:
+          description: Payment or transfer data. Only for payments and transfers; omit it or send `null` for general and investment transactions.
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/PaymentData"
+
+    PaymentData:
+      type: object
+      description: Payment or transfer participants' data.
+      properties:
+        payer:
+          $ref: "#/components/schemas/Participant"
+        receiver:
+          $ref: "#/components/schemas/Participant"
+        reason:
+          type: string
+          description: User's motive submitted while making the transfer.
+        referenceNumber:
+          type: string
+          description: Reference number for the transfer/payment.
+        receiverReferenceId:
+          type: string
+          description: String submitted by the receiver associated with the payment when generating the payment request.
+        authenticationCode:
+          type: string
+          description: Authentication code of the payment receipt, as printed by the institution on the proof of payment. It identifies the operation itself rather than the payment instrument, so it can be present for any payment method (PIX, TED, DOC, BOLETO).
+        paymentMethod:
+          type: string
+          description: |
+            Payment rail used for the transaction.
+            - `PIX`: instant transfer over the Brazilian Pix system.
+            - `TED`: Transferência Eletrônica Disponível (same-day inter-bank transfer).
+            - `DOC`: Documento de Ordem de Crédito (D+1 inter-bank transfer, deprecated by the Central Bank).
+            - `TEV`: Transferência Eletrônica de Valores (intra-bank transfer between accounts of the same institution).
+            - `BOLETO`: Brazilian bank slip payment.
+          enum: [PIX, TED, DOC, TEV, BOLETO]
+        boletoMetadata:
+          $ref: "#/components/schemas/BoletoMetadata"
+
+    Participant:
+      type: object
+      description: Participant of the payment data (payer or receiver).
+      properties:
+        documentNumber:
+          $ref: "#/components/schemas/Document"
+        name:
+          type: string
+          description: Full name of the participant.
+        accountNumber:
+          type: string
+          description: Account number on the branch.
+        branchNumber:
+          type: string
+          description: Branch (agency) number.
+        routingNumber:
+          type: string
+          description: COMPE Bank number.
+        routingNumberISPB:
+          type: string
+          description: ISPB Bank number.
+
+    Document:
+      type: object
+      description: Document object containing type and value.
+      properties:
+        type:
+          type: string
+          description: Type of document.
+          enum: [CPF, CNPJ]
+        value:
+          type: string
+          description: Formatted value of the document.
+
+    BoletoMetadata:
+      type: object
+      description: Information of the boleto associated with the payment.
+      properties:
+        digitableLine:
+          type: string
+          description: Boleto identifier (digitable line).
+        barcode:
+          type: string
+          description: Boleto barcode number.
+        baseAmount:
+          type: number
+          description: Boleto original amount without considering penalties, interest or discounts.
+        interestAmount:
+          type: number
+          description: Boleto interest amount.
+        penaltyAmount:
+          type: number
+          description: Boleto penalty amount.
+        discountAmount:
+          type: number
+          description: Boleto discount amount.
+
+  examples:
+    BatchExample:
+      summary: Payments and transfers — account with one PIX transaction
+      value:
+        generatedAt: "2026-12-15T23:00:00.000Z"
+        accounts:
+          - id: 562b795d-1653-429f-be86-74ead9502813
+            type: BANK
+            subtype: CHECKING_ACCOUNT
+            number: 0001/12345-0
+            name: Conta Corrente
+            marketingName: GOLD Conta Corrente
+            owner: John Doe
+            taxNumber: 333.333.333-33
+            currencyCode: BRL
+            bankName: ITAU
+            transactions:
+              - id: a8534c85-53ce-4f21-94d7-50e9d2ee4957
+                date: "2020-10-15T00:00:00.000Z"
+                description: "PIX ENVIADO FORNECEDOR XPTO"
+                currencyCode: BRL
+                amount: -212.45
+                type: DEBIT
+                balance: 4439.4
+                status: POSTED
+                providerCode: null
+                paymentData:
+                  payer:
+                    documentNumber: { type: CPF, value: "333.333.333-33" }
+                    name: John Doe
+                    accountNumber: "12345-0"
+                    branchNumber: "0001"
+                    routingNumber: "341"
+                    routingNumberISPB: "60701190"
+                  receiver:
+                    documentNumber: { type: CNPJ, value: "11.111.111/0001-11" }
+                    name: XPTO LTDA
+                    accountNumber: "98765-4"
+                    branchNumber: "1234"
+                    routingNumber: "237"
+                    routingNumberISPB: "60746948"
+                  reason: Pagamento NF 123
+                  referenceNumber: E60701190202010151234abcd
+                  authenticationCode: "A1B2C3D4"
+                  paymentMethod: PIX
+
+    GeneralTransactionsExample:
+      summary: General transactions — only the required fields
+      value:
+        generatedAt: "2026-12-15T23:00:00.000Z"
+        accounts:
+          - id: 7d2e1c40-9b3a-4f6e-8c21-5a9f0e3b7d12
+            type: BANK
+            subtype: CHECKING_ACCOUNT
+            number: 0001/12345-0
+            owner: John Doe
+            taxNumber: 333.333.333-33
+            currencyCode: BRL
+            bankName: ITAU
+            transactions:
+              - id: transaction_id_1
+                amount: -50.00
+                type: DEBIT
+                description: Compra em supermercado
+                date: "2023-10-01T12:00:00Z"
+              - id: transaction_id_2
+                amount: 1500.00
+                type: CREDIT
+                description: Salário
+                date: "2023-10-02T12:00:00Z"
+
+    InvestmentTransactionsExample:
+      summary: Investments — BUY and SELL
+      value:
+        generatedAt: "2026-12-15T23:00:00.000Z"
+        accounts:
+          - id: 3f9a6b21-0c4d-4e8f-a7b2-6d1e9c5a8f30
+            type: INVESTMENT
+            number: 0001/98765-1
+            name: Investimentos
+            owner: John Doe
+            taxNumber: 333.333.333-33
+            currencyCode: BRL
+            bankName: ITAU
+            transactions:
+              - id: investment_transaction_id_1
+                amount: 1000.00
+                type: BUY
+                ticker: PETR4
+                date: "2023-09-30T12:00:00Z"
+                description: Compra de ações
+              - id: investment_transaction_id_2
+                amount: -200.00
+                type: SELL
+                ticker: ITUB4
+                date: "2023-10-01T12:00:00Z"
+                description: Venda de ações
