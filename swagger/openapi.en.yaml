@@ -27,7 +27,7 @@ info:
     The same `Transaction` schema covers 3 types. `id`, `date`, `amount`, `type` and `description` are required in all of them.
     - **General** (`BANK` / `CREDIT` accounts): only the required fields, with `type` = `CREDIT` or `DEBIT`.
     - **Payments and transfers**: `type` = `CREDIT` or `DEBIT`, plus `paymentData` (payer, receiver, PIX, TED, boleto...).
-    - **Investments** (`INVESTMENT` accounts): `type` = `BUY` (positive `amount`, credit) or `SELL` (negative `amount`, debit), plus the asset `ticker`.
+    - **Investments** (`INVESTMENT` accounts): `type` = `BUY` (positive `amount`, credit) or `SELL` (negative `amount`, debit), plus the asset `ticker` (required).
 
     See the 3 examples in step 2.
 
@@ -343,9 +343,11 @@ components:
             - `received`: file received, waiting for validation.
             - `validating`: content being validated.
             - `invalid`: content rejected; see `errors` and send a new batch.
+            - `processing`: content valid, being saved.
             - `processed`: content valid and saved.
+            - `error`: technical failure while saving; it is retried automatically, no action needed.
             - `expired`: upload URL expired without a file.
-          enum: [awaiting_upload, received, validating, invalid, processed, expired]
+          enum: [awaiting_upload, received, validating, invalid, processing, processed, error, expired]
         errors:
           type: array
           description: Validation errors, when `status` = `invalid`.
@@ -479,7 +481,7 @@ components:
             - `BUY`: investment purchase (`INVESTMENT` accounts). Positive `amount`; recorded as a credit in the statement.
             - `SELL`: investment sale (`INVESTMENT` accounts). Negative `amount`; recorded as a debit in the statement.
 
-            Use `CREDIT` / `DEBIT` for general transactions and payments/transfers, and `BUY` / `SELL` for investments.
+            Use `CREDIT` / `DEBIT` for general transactions and payments/transfers (`BANK` / `CREDIT` accounts), and `BUY` / `SELL` for investments (`INVESTMENT` accounts only).
           enum: [CREDIT, DEBIT, BUY, SELL]
         balance:
           type: number
@@ -500,7 +502,7 @@ components:
           description: Institution-provided identifier or code for the transaction (e.g. NSU, transaction number on the bank statement). Format varies per institution.
         ticker:
           type: string
-          description: Trading code (ticker) of the traded asset, e.g. `PETR4`, `ITUB4`, `BOVA11`. Only for investment transactions (`BUY` / `SELL`).
+          description: Trading code (ticker) of the traded asset, e.g. `PETR4`, `ITUB4`, `BOVA11`. **Required when `type` is `BUY` or `SELL`**; not used in other transactions.
           example: PETR4
         paymentData:
           description: Payment or transfer data. Only for payments and transfers; omit it or send `null` for general and investment transactions.

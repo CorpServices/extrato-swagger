@@ -27,7 +27,7 @@ info:
     O mesmo schema `Transaction` atende 3 tipos. `id`, `date`, `amount`, `type` e `description` são obrigatórios em todos eles.
     - **Gerais** (contas `BANK` / `CREDIT`): só os campos obrigatórios, com `type` = `CREDIT` ou `DEBIT`.
     - **Pagamentos e transferências**: `type` = `CREDIT` ou `DEBIT`, mais `paymentData` (pagador, recebedor, PIX, TED, boleto...).
-    - **Investimentos** (contas `INVESTMENT`): `type` = `BUY` (`amount` positivo, crédito) ou `SELL` (`amount` negativo, débito), mais o `ticker` do ativo.
+    - **Investimentos** (contas `INVESTMENT`): `type` = `BUY` (`amount` positivo, crédito) ou `SELL` (`amount` negativo, débito), mais o `ticker` do ativo (obrigatório).
 
     Veja os 3 exemplos no passo 2.
 
@@ -343,9 +343,11 @@ components:
             - `received`: arquivo recebido, aguardando validação.
             - `validating`: conteúdo em validação.
             - `invalid`: conteúdo recusado; veja `errors` e envie um novo lote.
+            - `processing`: conteúdo válido, sendo gravado.
             - `processed`: conteúdo válido e gravado.
+            - `error`: falha técnica na gravação; é reprocessado automaticamente, sem ação do remetente.
             - `expired`: a URL de upload expirou sem arquivo.
-          enum: [awaiting_upload, received, validating, invalid, processed, expired]
+          enum: [awaiting_upload, received, validating, invalid, processing, processed, error, expired]
         errors:
           type: array
           description: Erros de validação, quando `status` = `invalid`.
@@ -479,7 +481,7 @@ components:
             - `BUY`: compra de investimento (contas `INVESTMENT`). `amount` positivo; registrada como crédito no extrato.
             - `SELL`: venda de investimento (contas `INVESTMENT`). `amount` negativo; registrada como débito no extrato.
 
-            Use `CREDIT` / `DEBIT` nas transações gerais e em pagamentos/transferências, e `BUY` / `SELL` nos investimentos.
+            Use `CREDIT` / `DEBIT` nas transações gerais e em pagamentos/transferências (contas `BANK` / `CREDIT`), e `BUY` / `SELL` nos investimentos (somente contas `INVESTMENT`).
           enum: [CREDIT, DEBIT, BUY, SELL]
         balance:
           type: number
@@ -500,7 +502,7 @@ components:
           description: Identificador ou código da transação fornecido pela instituição (por exemplo, NSU ou número da transação no extrato bancário). O formato varia de instituição para instituição.
         ticker:
           type: string
-          description: Código de negociação (ticker) do ativo negociado, por exemplo `PETR4`, `ITUB4`, `BOVA11`. Só para transações de investimento (`BUY` / `SELL`).
+          description: Código de negociação (ticker) do ativo negociado, por exemplo `PETR4`, `ITUB4`, `BOVA11`. **Obrigatório quando o `type` for `BUY` ou `SELL`**; não é usado nas demais transações.
           example: PETR4
         paymentData:
           description: Dados do pagamento ou da transferência. Só para pagamentos e transferências; omita ou envie `null` nas transações gerais e de investimento.
